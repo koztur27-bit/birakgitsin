@@ -68,6 +68,21 @@ function extractAndroidOfferToken(product: any): string | null {
 
 const androidOfferTokens = new Map<ProductId, string>();
 
+/**
+ * Yalnızca Play/App Store tarafından onaylanmış satın almalar yetki vermeli.
+ * v17 tiplerinde purchaseState 'pending' | 'purchased' | 'unknown' olabilir;
+ * askıdaki abonelikler (isSuspendedAndroid) ise kesinlikle yetki vermez.
+ * Eski sürüm uyumluluğu için purchaseState yoksa izin veriyoruz.
+ */
+function isGrantedPurchase(purchase: any): boolean {
+  if (!purchase) return false;
+  if (purchase.isSuspendedAndroid === true || purchase.isSuspended === true) {
+    return false;
+  }
+  const state = purchase.purchaseState;
+  return state == null || state === 'purchased';
+}
+
 type IapModule = {
   initConnection?: () => Promise<boolean>;
   endConnection?: () => Promise<void>;
@@ -262,7 +277,7 @@ export async function restorePurchases(): Promise<{ ok: boolean; hasPro: boolean
     const purchases = await iap.getAvailablePurchases();
     const hasPro = (purchases || []).some((p: any) => {
       const id = String(p.productId || p.id || p.sku || '');
-      return ENTITLEMENT_PRODUCT_IDS.includes(id);
+      return ENTITLEMENT_PRODUCT_IDS.includes(id) && isGrantedPurchase(p);
     });
     return { ok: true, hasPro };
   } catch (e: any) {
@@ -277,6 +292,7 @@ export function addPurchaseListeners(
   const iap = getIap();
   if (!iap?.purchaseUpdatedListener || !iap?.purchaseErrorListener) return () => {};
   const sub1 = iap.purchaseUpdatedListener(async (purchase: any) => {
+    if (!isGrantedPurchase(purchase)) return;
     try {
       await iap.finishTransaction?.({ purchase, isConsumable: false });
     } catch {
