@@ -80,11 +80,11 @@ export function ProScreen({ visible, onClose }: Props) {
   const features = ta<string[]>('pro.features') || [];
   const freeFeatures = ta<string[]>('pro.freeFeatures') || [];
 
-  const handleBuy = async (id: ProductId) => {
+  const handleBuy = async (product: ProductInfo) => {
     if (busyId) return;
-    setBusyId(id);
+    setBusyId(product.id);
     try {
-      const res = await purchasePro(id);
+      const res = await purchasePro(product.id, product.offerToken);
       if (res.started) {
         // Yetki yalnızca Google Play'den gelen onaylı satın alma olayıyla verilir.
         Alert.alert(
@@ -212,7 +212,7 @@ export function ProScreen({ visible, onClose }: Props) {
                 <Text style={styles.productDesc}>{p.description}</Text>
                 <Pressable
                   style={[styles.buyBtn, p.popular && styles.buyBtnPopular, busyId === p.id && { opacity: 0.7 }]}
-                  onPress={() => handleBuy(p.id)}
+                  onPress={() => handleBuy(p)}
                   disabled={!!busyId}
                 >
                   {busyId === p.id ? (

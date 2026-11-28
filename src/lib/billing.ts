@@ -8,6 +8,8 @@ export type ProductInfo = {
   priceLabel: string;
   description: string;
   popular?: boolean;
+  /** Google Play abonelik satın alımında zorunlu offer token (Android only). */
+  offerToken?: string;
 };
 
 export const PRODUCT_IDS: ProductId[] = ['pro_monthly', 'pro_yearly'];
@@ -30,6 +32,41 @@ export const FALLBACK_PRODUCTS: ProductInfo[] = [
     popular: true,
   },
 ];
+
+/**
+ * Google Play aboneliklerinde offerToken iki farklı şekilde gelebilir:
+ * - ham Android yanıtı: subscriptionOfferDetails[].offerToken
+ * - react-native-iap v17 standardize yanıtı: subscriptionOffers[].offerTokenAndroid
+ * İkisini de destekliyoruz; boş/beyazlık token kabul edilmez.
+ */
+function nonEmptyToken(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function extractAndroidOfferToken(product: any): string | null {
+  const details = product?.subscriptionOfferDetails;
+  if (Array.isArray(details)) {
+    for (const detail of details) {
+      const token = nonEmptyToken(detail?.offerToken);
+      if (token) return token;
+    }
+  }
+
+  const offers = product?.subscriptionOffers;
+  if (Array.isArray(offers)) {
+    for (const offer of offers) {
+      const token =
+        nonEmptyToken(offer?.offerTokenAndroid) ??
+        nonEmptyToken(offer?.offerToken);
+      if (token) return token;
+    }
+  }
+  return null;
+}
+
+const androidOfferTokens = new Map<ProductId, string>();
 
 type IapModule = {
   initConnection?: () => Promise<boolean>;
@@ -107,30 +144,41 @@ export async function fetchProProducts(): Promise<ProductInfo[]> {
   if (!iap) return FALLBACK_PRODUCTS;
   try {
     await initBilling();
+    androidOfferTokens.clear();
     let products: any[] = [];
     if (typeof iap.fetchProducts === 'function') {
-      // react-native-iap v12+/v14+ style
+      // react-native-iap v17: abonelikler type: 'subs' ile gelir.
       const subs = await iap
-        .fetchProducts({ skus: ['pro_monthly', 'pro_yearly'], type: 'subs' })
+        .fetchProducts({ skus: PRODUCT_IDS, type: 'subs' })
         .catch(() => []);
       products = [...(subs || [])];
     } else if (typeof iap.getProducts === 'function') {
-      products = await iap.getProducts({ skus: PRODUCT_IDS as unknown as string[] }).catch(() => []);
+      products = await iap.getProducts({ skus: PRODUCT_IDS }).catch(() => []);
     }
     if (!products || products.length === 0) return FALLBACK_PRODUCTS;
+
     const map = new Map<string, any>();
     for (const p of products) {
       const id = p.productId || p.id || p.sku;
-      if (id) map.set(String(id), p);
+      if (!id) continue;
+      const key = String(id);
+      map.set(key, p);
+      const token = extractAndroidOfferToken(p);
+      if (token && (PRODUCT_IDS as string[]).includes(key)) {
+        androidOfferTokens.set(key as ProductId, token);
+      }
     }
+
     return FALLBACK_PRODUCTS.map((fb) => {
       const p = map.get(fb.id);
       if (!p) return fb;
+      const token = androidOfferTokens.get(fb.id);
       return {
         ...fb,
         title: p.title || p.name || fb.title,
         description: p.description || fb.description,
         priceLabel: pickPriceLabel(p, fb.priceLabel),
+        ...(token ? { offerToken: token } : {}),
       };
     });
   } catch {
@@ -138,8 +186,11 @@ export async function fetchProProducts(): Promise<ProductInfo[]> {
   }
 }
 
-/** Yalnızca Play ödeme akışını başlatır; PRO yetkisi purchase listener ile verilir. */
-export async function purchasePro(productId: ProductId): Promise<{ started: boolean; message?: string }> {
+/** Yalnızca Play/App Store ödeme akışını başlatır; PRO yetkisi purchase listener ile verilir. */
+export async function purchasePro(
+  productId: ProductId,
+  offerTokenFromScreen?: string,
+): Promise<{ started: boolean; message?: string }> {
   const iap = getIap();
   if (Platform.OS === 'web' || !iap?.requestPurchase) {
     return {
@@ -149,18 +200,53 @@ export async function purchasePro(productId: ProductId): Promise<{ started: bool
   }
   try {
     await initBilling();
-    await iap.requestPurchase({
-      type: 'subs',
-      request:
-        Platform.OS === 'android'
-          ? { skus: [productId], subscriptionOffers: [] }
-          : { sku: productId },
-    } as any);
+
+    if (Platform.OS === 'android') {
+      // react-native-iap v17.4.1: aboneliklerde subscriptionOffers zorunludur.
+      // offerToken boş olursa Play isteği "Invalid request for Android" ile reddedilir.
+      let offerToken =
+        nonEmptyToken(offerTokenFromScreen) ?? androidOfferTokens.get(productId);
+      if (!offerToken) {
+        await fetchProProducts();
+        offerToken = androidOfferTokens.get(productId);
+      }
+      if (!offerToken) {
+        return {
+          started: false,
+          message:
+            'Google Play abonelik teklifi (offerToken) alınamadı. İnternet bağlantını kontrol edip lütfen tekrar dene.',
+        };
+      }
+
+      await iap.requestPurchase({
+        type: 'subs',
+        request: {
+          google: {
+            skus: [productId],
+            subscriptionOffers: [{ sku: productId, offerToken }],
+          },
+        },
+      });
+    } else {
+      // iOS tarafı da v17.x platform bazlı request yapısını kullanır.
+      await iap.requestPurchase({
+        type: 'subs',
+        request: { apple: { sku: productId } },
+      });
+    }
+
     return { started: true };
   } catch (e: any) {
     const msg = e?.message || String(e);
     if (/cancel/i.test(msg) || e?.code === 'E_USER_CANCELLED') {
       return { started: false, message: 'Satın alma iptal edildi.' };
+    }
+    if (/Invalid request for Android/i.test(msg) || /offerToken/i.test(msg)) {
+      return {
+        started: false,
+        message:
+          'Google Play abonelik isteği geçersiz. Ürün bilgileri yenilenemedi; lütfen tekrar dene.',
+      };
     }
     return { started: false, message: msg || 'Satın alma başlatılamadı.' };
   }
