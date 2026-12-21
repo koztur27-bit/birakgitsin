@@ -38,6 +38,20 @@ function isNativeSecure(): boolean {
   return Platform.OS !== 'web';
 }
 
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('secure-store timeout')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Geri sarılmış cihaz saatine karşı monotonic "şimdi". */
 export function proNow(): number {
   const wall = Date.now();
@@ -78,10 +92,10 @@ function toData(base: AppData, state: ProEntitlementState): AppData {
 
 async function getOrCreateSecret(): Promise<string> {
   if (!isNativeSecure()) return webSecret;
-  let secret = await SecureStore.getItemAsync(MAC_SECRET_KEY);
+  let secret = await withTimeout(SecureStore.getItemAsync(MAC_SECRET_KEY), 3000);
   if (!secret) {
     secret = `${Crypto.randomUUID()}-${Crypto.randomUUID()}`;
-    await SecureStore.setItemAsync(MAC_SECRET_KEY, secret);
+    await withTimeout(SecureStore.setItemAsync(MAC_SECRET_KEY, secret), 3000);
   }
   return secret;
 }
@@ -102,7 +116,7 @@ export async function loadProState(fallback: AppData): Promise<AppData> {
   let storedSignature: string | null = null;
   try {
     if (secureAvailable) {
-      raw = await SecureStore.getItemAsync(ENTITLEMENT_KEY);
+      raw = await withTimeout(SecureStore.getItemAsync(ENTITLEMENT_KEY), 3000);
     } else {
       raw = webFallback?.payload ?? null;
       storedSignature = webFallback?.signature ?? null;
@@ -143,7 +157,7 @@ export async function saveProState(data: AppData): Promise<void> {
     const secret = await getOrCreateSecret();
     const signature = await sign(payload, secret);
     if (isNativeSecure()) {
-      await SecureStore.setItemAsync(ENTITLEMENT_KEY, JSON.stringify({ payload, signature }));
+      await withTimeout(SecureStore.setItemAsync(ENTITLEMENT_KEY, JSON.stringify({ payload, signature })), 3000);
     } else {
       webFallback = { payload, signature };
     }
@@ -157,7 +171,7 @@ export async function clearProState(): Promise<void> {
   cachedState = null;
   webFallback = null;
   try {
-    if (isNativeSecure()) await SecureStore.deleteItemAsync(ENTITLEMENT_KEY);
+    if (isNativeSecure()) await withTimeout(SecureStore.deleteItemAsync(ENTITLEMENT_KEY), 3000);
   } catch (error) {
     console.error('[proEntitlement] SecureStore temizlenemedi', error);
   }

@@ -272,15 +272,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    const timeout = setTimeout(() => {
+      if (!cancelled) {
+        console.error('[AppContext] loadData timeout, forcing ready');
+        setReady(true);
+      }
+    }, 8000);
     (async () => {
-      const loaded = await loadData();
-      const have = loaded.badges ?? [];
-      const earned = evaluateBadges(loaded, have);
-      const enriched =
-        earned.length > 0 ? { ...loaded, badges: [...have, ...earned] } : loaded;
-      setData(enriched);
-      setReady(true);
+      try {
+        const loaded = await loadData();
+        const have = loaded.badges ?? [];
+        const earned = evaluateBadges(loaded, have);
+        const enriched =
+          earned.length > 0 ? { ...loaded, badges: [...have, ...earned] } : loaded;
+        if (!cancelled) setData(enriched);
+      } catch (e) {
+        console.error('[AppContext] loadData failed', e);
+      } finally {
+        clearTimeout(timeout);
+        if (!cancelled) setReady(true);
+      }
     })();
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
   }, []);
 
   // PRO yetkisi yalnızca Google Play'den onaylanmış satın alma olaylarıyla verilir.
