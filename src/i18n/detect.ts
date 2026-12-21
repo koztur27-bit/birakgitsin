@@ -18,11 +18,11 @@ export function detectSystemLanguage(): AppLanguage {
     }
     const lower = String(locale || '').toLowerCase();
     if (lower.startsWith('tr')) return 'tr';
+    return 'en';
   } catch {
-    // default to Turkish on detection failure
+    // Algılama başarısız olursa güvenli varsayılan İngilizce'dir.
   }
-  // Varsayılan başlangıç dili Türkçe'dir; İngilizce yalnızca kullanıcı seçtiğinde aktif olur.
-  return 'tr';
+  return 'en';
 }
 
 export function localeTag(lang: AppLanguage): string {

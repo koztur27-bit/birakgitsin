@@ -23,11 +23,11 @@ export function detectSystemLanguage(): AppLanguage {
     }
     const lower = String(locale || '').toLowerCase();
     if (lower.startsWith('tr')) return 'tr';
+    return 'en';
   } catch {
-    // default to Turkish on detection failure
+    // Algılama başarısız olursa güvenli varsayılan İngilizce'dir.
   }
-  // Varsayılan başlangıç dili Türkçe'dir; İngilizce yalnızca kullanıcı seçtiğinde aktif olur.
-  return 'tr';
+  return 'en';
 }
 
 const defaultData: AppData = {
@@ -79,8 +79,13 @@ export async function loadData(): Promise<AppData> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const fresh = applyWelcomeTrial({ ...defaultData, language: 'tr' as AppLanguage, inviteCode: generateInviteCode() });
-      // İlk açılışta varsayılan dili (Türkçe) kalıcı sakla (widget/native senkronu için de).
+      const detectedLanguage = detectSystemLanguage();
+      const fresh = applyWelcomeTrial({
+        ...defaultData,
+        language: detectedLanguage,
+        inviteCode: generateInviteCode(),
+      });
+      // İlk açılışta algılanan dili kalıcı sakla (manuel seçim sonradan öncelikli kalır).
       try {
         await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
       } catch {}
@@ -123,7 +128,8 @@ export async function loadData(): Promise<AppData> {
     merged.ageConfirmed = !!merged.ageConfirmed;
     merged.futureOnboardingShown = !!merged.futureOnboardingShown;
     if (merged.language !== 'tr' && merged.language !== 'en') {
-      merged.language = 'tr';
+      // Manuel seçim yoksa/bozuksa sistem dilini uygula (TR -> tr, diğerleri -> en).
+      merged.language = detectSystemLanguage();
     }
     const secured = await loadProState(merged);
     try {
@@ -131,7 +137,11 @@ export async function loadData(): Promise<AppData> {
     } catch {}
     return secured;
   } catch {
-    const fallback = applyWelcomeTrial({ ...defaultData, language: 'tr' as AppLanguage, inviteCode: generateInviteCode() });
+    const fallback = applyWelcomeTrial({
+      ...defaultData,
+      language: detectSystemLanguage(),
+      inviteCode: generateInviteCode(),
+    });
     return loadProState(fallback);
   }
 }
