@@ -2,7 +2,7 @@
   "expo": {
     "name": "Let It Go",
     "slug": "birakgitsin",
-    "version": "2.5.5",
+    "version": "2.6.0",
     "jsEngine": "hermes",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -21,7 +21,7 @@
     },
     "android": {
       "package": "com.birakgitsin.app",
-      "versionCode": 111,
+      "versionCode": 112,
       "edgeToEdgeEnabled": false,
       "adaptiveIcon": {
         "backgroundColor": "#0D1B2A",
